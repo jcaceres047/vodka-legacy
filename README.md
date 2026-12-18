@@ -17,6 +17,7 @@ Vodka Legacy translates mesh shader work into compute and raster passes for Dire
 
 - [`vodka-patch`](https://github.com/cgz12345/vodka-legacy/tree/vodka-patch) — public/default branch for release documentation and the historical replay path.
 - [`vodka-dev`](https://github.com/cgz12345/vodka-legacy/tree/vodka-dev) — **the only active Vodka development branch**, synced to upstream Vodka 0.7.6 at v0.8.8. Target new Vodka development PRs here; the release tag pins the published build.
+- [`vodka-077-sync`](https://github.com/jcaceres047/vodka-legacy/tree/vodka-077-sync) — development candidate **v0.8.9**: `vodka-dev` synced to upstream Vodka **0.7.7** (`tools/prepare-vodka077.py`, [notes](docs/v077-sync.md)). Builds and passes the automated tests; real-card testing is still required.
 - [`larp-patch`](https://github.com/cgz12345/vodka-legacy/tree/larp-patch) — preserved final LARP-based source, separate from ongoing Vodka work.
 
 [Archived branches and exact commit history](https://github.com/cgz12345/vodka-legacy/blob/vodka-dev/docs/branch-archive-20261216.md). Use release tags for reproducible builds.

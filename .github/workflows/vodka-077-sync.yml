@@ -1,0 +1,236 @@
+name: Vodka 0.7.7 Legacy sync validation
+on:
+  workflow_dispatch:
+  push:
+    branches: [vodka-dev, vodka-077-sync]
+    paths:
+      - 'tools/prepare-vodka075.py'
+      - 'tools/prepare-vodka077.py'
+      - 'tools/vodka075_candidate/**'
+      - '.github/workflows/vodka-077-sync.yml'
+      - 'tools/build-compact-views.py'
+      - 'tools/test-build-compact-views.py'
+      - 'tools/memory-lifecycle.py'
+      - 'tools/test-memory-lifecycle.py'
+      - 'tools/verify-vodka071-deployment.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vodka-077-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pinned source
+        shell: pwsh
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+          git init vodka-base
+          git -C vodka-base fetch --no-tags https://github.com/skuza-oss/vodka.git 926b76cb0a931daeb6f8bf04cd99907f4ff2f1cf:refs/heads/vodka075
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C vodka-base fetch --no-tags https://github.com/skuza-oss/vodka.git 0f331e0875b1fec4acfb663a098a4d4bd7bc0fdc:refs/heads/vodka076
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C vodka-base fetch --no-tags https://github.com/skuza-oss/vodka.git 6a4f304a73eb96a7ba3504a956ec93f4d6527614:refs/heads/vodka077
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/prepare-vodka077.py --vodka vodka-base --out vodka-candidate --ledger candidate077.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/verify-vodka071-source.py --source vodka-candidate --ledger candidate077.json --expected-tree 14070556bc63d97bc046904b2374c3045dec7d4e
+      - name: Memory lifecycle and compact layout generator tests
+        run: |
+          python tools/test-memory-lifecycle.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/test-build-compact-views.py
+      - name: Fetch SDK
+        working-directory: vodka-candidate
+        run: ./tools/fetch-ffx.ps1
+      - name: Shader tests
+        working-directory: vodka-candidate
+        run: cargo test --locked -p larp-shader --lib
+      - name: Runtime checks
+        working-directory: vodka-candidate
+        run: |
+          cargo check --locked -p larp -p larp-gpu -p larp-hle -p larp-game --tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo check --locked -p larp -p larp-gpu -p larp-hle -p larp-game --tests --features larp/diagnostics,larp/replay
+      - name: Runtime regression tests
+        working-directory: vodka-candidate
+        env:
+          LARP_D3D12_DEBUG: 1
+        run: |
+          cargo test --locked -p larp-formats --lib
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp --bin vodka subrender::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --test legacy_cache_compat
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib sun_tile_compute_guard
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib detile_gpu::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib mesh_emu::record::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib warp_prep_binding_replay
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib cardmem::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib pager::
+          if ($LASTEXITCODE -ne 0) {
+            $pagerExit = $LASTEXITCODE
+            Write-Host 'Pager regression failed; serial rerun for diagnosis (does not override the failure).'
+            cargo test --locked -p larp-gpu --lib pager:: -- --test-threads=1
+            exit $pagerExit
+          }
+          cargo test --locked -p larp-gpu --lib overlap_tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib owned_copy_scratch_is_required_only_for_same_buffer
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib barriers::
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib draw::promoted_stage_cache_tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib list::thin::
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib host::lazy_touch_and_submit_tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib host::target_views_and_card_before_tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib host::legacy_card_copy_tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib host::group_plan_tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib write_ranges::
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib descriptor::demand::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib pipeline::manifest::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib compact_view_layout_keeps_distinct_null_and_dynamic_regions
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib polaris_
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib shader_cache::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib lean_pipeline_retains_compatible_replacement_dxil
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib shader_replace::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib dlssfg::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib pressure_trim_releases_current_only_after_all_work_and_idle_grace
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib fence_backlog_distinguishes_pending_work_from_device_removal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib compat_
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib peer_upload_pool_reuses_bounds_and_trims
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib tracks_only_the_reported_compute_hash
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib refit_probe_
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib vendor::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib pipeline::make::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --lib draw::tests::standing_snapshot
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-game --lib
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Launcher
+        working-directory: vodka-candidate/launcher
+        run: |
+          pnpm install --frozen-lockfile
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm run build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo check --manifest-path src-tauri/Cargo.toml --locked --tests
+      - name: Build matching 0.8.9 candidate binaries
+        shell: pwsh
+        run: |
+          $date = [DateTimeOffset]::Parse((git show -s --format=%cI HEAD).Trim()).UtcDateTime.ToString('yyyyMMddHHmmss')
+          $env:VODKA_BUILD_ID = "$($env:GITHUB_SHA.Substring(0,12))-$date"
+          $env:VODKA_BUILD_ID | Set-Content -Encoding ascii BUILD-ID.txt
+          Push-Location vodka-candidate
+          try {
+            cargo build --locked --release -p larp
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Set-Location launcher/src-tauri
+            cargo build --locked --release
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally { Pop-Location }
+          python tools/verify-vodka071-deployment.py --source vodka-candidate --deployment vodka-candidate/target/shader-replace
+      - name: Prepare candidate ZIP without publishing
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $id = (Get-Content BUILD-ID.txt -Raw).Trim()
+          New-Item -ItemType Directory -Path stage,dist,original,baseline | Out-Null
+          foreach ($f in @('vodka-candidate/target/release/vodka.exe','vodka-candidate/launcher/src-tauri/target/release/larp-launcher.exe')) {
+            $bytes = [IO.File]::ReadAllBytes((Resolve-Path $f).Path)
+            $ids = @([regex]::Matches([Text.Encoding]::GetEncoding(28591).GetString($bytes), 'VODKA-BUILD-ID:([0-9a-f]{12}-\d{14});') | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique)
+            if ($ids.Count -ne 1 -or $ids[0] -cne $id) { throw "Build identity mismatch: $f" }
+          }
+          Copy-Item vodka-candidate/target/release/vodka.exe stage/vodka.exe
+          Copy-Item vodka-candidate/launcher/src-tauri/target/release/larp-launcher.exe stage/vodka-launcher.exe
+          Copy-Item vodka-candidate/target/shader-replace stage/ -Recurse
+          Copy-Item candidate077.json stage/SOURCE-LEDGER.json
+          Copy-Item BUILD-ID.txt stage/
+          Copy-Item examples/Launch-LARP-NoMesh.ps1,examples/Play-LARP-NoMesh.cmd,docs/v075-sync.md,docs/v077-sync.md stage/
+          Copy-Item vodka-candidate/LICENSE,vodka-candidate/CHANGELOG.md stage/
+          New-Item -ItemType Directory -Path stage/scripts,stage/licenses | Out-Null
+          Copy-Item vodka-candidate/scripts/get-runtimes.ps1 stage/scripts/
+          Copy-Item vodka-candidate/crates/larp-gpu/d3d12ma/LICENSE.txt stage/licenses/D3D12MA-LICENSE.txt
+          Copy-Item vodka-candidate/crates/larp-gpu/d3d12ma/NOTICES.txt stage/licenses/D3D12MA-NOTICES.txt
+          Copy-Item vodka-candidate/crates/larp-ultrawide/CREDITS.txt stage/licenses/VI-Ultrawide-CREDITS.txt
+          # Forks do not inherit releases: take the redistributable baseline from the original repository.
+          gh release download v0.8.5 --repo cgz12345/vodka-legacy --pattern 'vodka-nomesh-v0.8.5-win64.zip' --dir original
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $old = 'original/vodka-nomesh-v0.8.5-win64.zip'
+          if ((Get-FileHash $old -Algorithm SHA256).Hash.ToLowerInvariant() -cne 'feb1838e7cfee38290de5e1275041f5b344b5c021eab37ef4cdbb9e532e68de0') { throw '0.8.5 redistributable baseline checksum mismatch' }
+          Expand-Archive $old -DestinationPath baseline
+          foreach ($name in @('D3D12','dlss','fsr','dittosr','mfg','streamline','xess')) {
+            if (Test-Path "baseline/$name") { Copy-Item "baseline/$name" stage/ -Recurse }
+          }
+          & ./vodka-candidate/scripts/get-runtimes.ps1 -Destination (Resolve-Path stage).Path
+          $env:GITHUB_SHA | Set-Content -Encoding ascii stage/BUILD-COMMIT.txt
+          '0.8.9-vodka077-sync' | Set-Content -Encoding ascii stage/VERSION.txt
+          foreach ($f in @('vodka.exe','vodka-launcher.exe','BUILD-COMMIT.txt','BUILD-ID.txt','VERSION.txt','SOURCE-LEDGER.json','D3D12/D3D12Core.dll','shader-replace','xess/libxess.dll','xess/libxess_fg.dll','fsr/amd_fidelityfx_loader_dx12.dll','fsr/amd_fidelityfx_framegeneration_dx12.dll','SDL3.dll','dittosr')) {
+            if (-not (Test-Path "stage/$f")) { throw "Missing $f" }
+          }
+          python tools/verify-vodka071-deployment.py --source vodka-candidate --deployment stage/shader-replace --compiled vodka-candidate/target/shader-replace
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $zip = 'dist/vodka-nomesh-v0.8.9-v077-sync-win64.zip'
+          Compress-Archive -Path stage/* -DestinationPath $zip -CompressionLevel Optimal
+          Expand-Archive $zip -DestinationPath verify
+          $root = (Resolve-Path stage).Path
+          $files = @(Get-ChildItem stage -Recurse -File)
+          $unpacked = @(Get-ChildItem verify -Recurse -File)
+          if ($files.Count -ne $unpacked.Count) { throw 'ZIP file count mismatch' }
+          foreach ($f in $files) {
+            $relative = $f.FullName.Substring($root.Length + 1)
+            if (-not (Test-Path "verify/$relative" -PathType Leaf) -or (Get-FileHash $f.FullName).Hash -ne (Get-FileHash "verify/$relative").Hash) { throw "ZIP integrity mismatch: $relative" }
+          }
+          python tools/verify-vodka071-deployment.py --source vodka-candidate --deployment verify/shader-replace --compiled vodka-candidate/target/shader-replace
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "$((Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant())  vodka-nomesh-v0.8.9-v077-sync-win64.zip" | Set-Content -Encoding ascii dist/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vodka-nomesh-v0.8.9-v077-sync-win64
+          path: dist/*
+          if-no-files-found: error
